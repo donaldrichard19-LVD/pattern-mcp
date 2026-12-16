@@ -54,7 +54,10 @@ export interface WizardDeps {
 export interface WizardState {
   anthropicKey: "valid" | "unverified" | "invalid" | "missing";
   figmaToken: "valid" | "unverified" | "invalid" | "missing";
+  /** A client's config for Pattern exists. */
   clientConnected: boolean;
+  /** A client's own health check connected to Pattern. Only Claude Code can be asked. */
+  clientVerified: boolean;
   skill: string | null;
   designSystem: { source: string; candidateCount: number } | null;
   gate: "set up" | "skipped" | "not asked";
@@ -66,7 +69,7 @@ export interface WizardState {
 }
 
 export function newWizardState(): WizardState {
-  return { anthropicKey: "missing", figmaToken: "missing", clientConnected: false, skill: null, designSystem: null, gate: "not asked", summaries: null, figmaNotNeeded: false, selfTest: "skipped" };
+  return { anthropicKey: "missing", figmaToken: "missing", clientConnected: false, clientVerified: false, skill: null, designSystem: null, gate: "not asked", summaries: null, figmaNotNeeded: false, selfTest: "skipped" };
 }
 
 // Accepts a bare key or any figma.com/design|file|proto|board URL.
@@ -464,9 +467,19 @@ export function setupGaps(state: WizardState, env: NodeJS.ProcessEnv = process.e
 export function setupStatusLine(state: WizardState): string {
   const g = setupGaps(state);
   const missing = [g.client && "a connected client", g.key && (state.anthropicKey === "invalid" ? "a working ANTHROPIC_API_KEY (the saved one was rejected)" : "ANTHROPIC_API_KEY"), g.designSystem && "a registered design system"].filter(Boolean);
-  return missing.length === 0
-    ? "Status: SETUP COMPLETE -- restart your client, then ask your agent for a screen."
-    : `Status: SETUP INCOMPLETE -- missing: ${missing.join(", ")}. Pattern will not give verdicts until these are done.`;
+  if (missing.length === 0) {
+    return state.clientVerified
+      ? "Status: SETUP COMPLETE -- restart your client, then paste the prompt below."
+      : "Status: SETUP NOT VERIFIED -- the config is written, but no client has been seen connecting to Pattern. Restart your client and paste the prompt below to confirm it works.";
+  }
+  return `Status: SETUP INCOMPLETE -- missing: ${missing.join(", ")}. Pattern will not give verdicts until these are done.`;
+}
+
+/** The one thing to type after setup, so "connected" leads to a first real call. */
+export function firstPrompt(state: WizardState): string {
+  return state.designSystem
+    ? '"Use Pattern to check whether I should build a confirm dialog or reuse one we already have."'
+    : '"Use Pattern to register the components in this project, then check whether I should build a confirm dialog or reuse one we already have."';
 }
 
 export function wizardSummary(state: WizardState, projectId: string): string {
@@ -477,7 +490,7 @@ export function wizardSummary(state: WizardState, projectId: string): string {
     `\nSetup: ${done} of ${WIZARD_STEPS} steps done`,
     `  ${mark(state.anthropicKey === "valid" || state.anthropicKey === "unverified")} 1. ${keyLine}`,
     `  ${mark(stepsDone(state)[1])} 2. ${state.figmaToken === "missing" && state.figmaNotNeeded ? "Figma token not needed" : state.figmaToken === "missing" ? "Figma token not set" : "Figma token saved"}`,
-    `  ${mark(state.clientConnected)} 3. Client connected${state.selfTest === "passed" ? " (server startup check passed)" : state.selfTest === "failed" ? " (server startup check FAILED)" : ""}`,
+    `  ${mark(state.clientConnected)} 3. ${state.clientVerified ? "Client connected" : state.clientConnected ? "Client configured (connection not verified)" : "Client connected"}${state.selfTest === "passed" ? " (server startup check passed)" : state.selfTest === "failed" ? " (server startup check FAILED)" : ""}`,
     `      ${mark(state.skill === "installed" || state.skill === "updated" || state.skill === "current")} Agent skill installed`,
     `  ${mark(state.designSystem !== null)} 4. Design system registered${state.designSystem ? ` (${state.designSystem.candidateCount} components${state.summaries ? `, ${state.summaries} summarised` : ""}, project "${projectId}")` : ""}`,
     `  ${mark(state.gate === "set up")} 5. Enforcement ${state.gate === "set up" ? "on" : "off (optional, turn it on any time)"}`,
@@ -489,11 +502,11 @@ export function wizardSummary(state: WizardState, projectId: string): string {
   if (state.selfTest === "failed") todo.push("Pattern's own startup check failed: run `npx -p pattern-mcp pattern doctor` to see why.");
   todo.push("Restart your client so it loads Pattern.");
   lines.push("\n" + setupStatusLine(state), "\nStill to do:", ...todo.map((t) => `  - ${t}`));
-  if (state.clientConnected && state.designSystem) {
+  if (state.clientConnected) {
     lines.push(
-      "\nTry it: after the restart, ask your agent for a screen, for example \"build a settings page\".",
-      "It should call extract_requirements, then recommend_component, and tell you to reuse a component or",
-      "build specific missing pieces. Check your setup any time with: npx -p pattern-mcp pattern doctor",
+      "\nTry it: after the restart, paste this to your agent:",
+      `  ${firstPrompt(state)}`,
+      "You should see it call Pattern. If it doesn't, run: npx -p pattern-mcp pattern doctor",
     );
   } else {
     lines.push("\nCheck your setup any time with: npx -p pattern-mcp pattern doctor");

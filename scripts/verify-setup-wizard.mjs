@@ -84,6 +84,7 @@ console.log("3. guessComponentsDir + summary");
   check("empty summary lists what is left", empty.includes("Register a design system") && empty.includes("Restart your client"));
   s.anthropicKey = "valid";
   s.clientConnected = true;
+  s.clientVerified = true;
   s.skill = "installed";
   s.designSystem = { source: "src/components", candidateCount: 7 };
   const done = wiz.wizardSummary(s, "p");
@@ -119,7 +120,7 @@ console.log("4. real init: register a components folder, no enforcement");
   const store = JSON.parse(readFileSync(join(home, ".pattern", "design_systems.json"), "utf8"));
   const ids = Object.keys(store);
   check("registration saved under one project id", ids.length === 1 && store[ids[0]].candidates.length === 2);
-  check("summary marks client and design system done", result.stdout.includes("[x] 3. Client connected") && result.stdout.includes("[x] 4. Design system registered") && result.stdout.includes("Setup: 3 of 5 steps done"));
+  check("summary marks client and design system done", result.stdout.includes("[x] 3. Client configured (connection not verified)") && result.stdout.includes("[x] 4. Design system registered") && result.stdout.includes("Setup: 3 of 5 steps done"));
   check("enforcement offered and skipped by default", result.stdout.includes("Skipped. Turn it on any time"));
   check("did not write a gate hook", !/pattern-check-gate-hook/.test(result.stdout) && !(() => { try { readFileSync(join(root, ".claude", "settings.json")); return true; } catch { return false; } })());
 

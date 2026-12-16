@@ -67,8 +67,10 @@ export function findPatternEntry(servers: unknown): { name: string; entry: McpEn
 
 export interface ClaudeListServer {
   name: string;
-  /** false when `claude mcp list` reports it failed to connect. */
+  /** true only when `claude mcp list` reports it connected. */
   ok: boolean;
+  /** Registered, but Claude Code did not run the health check (e.g. untrusted folder). */
+  unchecked?: true;
 }
 
 /**
@@ -82,10 +84,10 @@ export function patternServersInClaudeList(output: string): ClaudeListServer[] {
     // Claude Code prints a different tick/cross per platform and terminal
     // (✔ ✘ on most, √ × where it can't draw them); an unrecognised glyph used to
     // hide a healthy Pattern entry, so init tried to add a second one.
-    const m = /^(.+?): (.+) - ([✔✓√✘✗×!⚠].*)$/.exec(line.trim());
+    const m = /^(.+?): (.+) - ((?:[✔✓√✘✗×!⚠]|- Not checked).*)$/.exec(line.trim());
     if (!m) continue;
     const [, name, command, status] = m;
-    if (name === "pattern" || RUNS_PATTERN.test(command)) found.push({ name, ok: /^[✔✓√]/.test(status) });
+    if (name === "pattern" || RUNS_PATTERN.test(command)) found.push({ name, ok: /^[✔✓√]/.test(status), ...(status.startsWith("- Not checked") ? { unchecked: true as const } : {}) });
   }
   return found;
 }
