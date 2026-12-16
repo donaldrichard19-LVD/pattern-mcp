@@ -13,7 +13,6 @@
 // independently, never silently overwrite) and shares its prompt
 // plumbing (prompt.ts) rather than reimplementing it.
 
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
@@ -25,6 +24,7 @@ import { deriveProjectId } from "./project-id.js";
 import { findPatternEntry, patternServersInClaudeList, type ClaudeListServer, type McpEntryLike } from "./server-entry.js";
 import { askLine, closeRl, confirm, type PromptOptions } from "./prompt.js";
 import { runInit } from "./init-enforcement.js";
+import { hasClaude, runClaude } from "./claude-cli.js";
 import {
   newWizardState,
   runDesignSystemStep,
@@ -57,26 +57,16 @@ export function connectInstructionsText(): string {
   ].join("\n");
 }
 
-function hasCommand(cmd: string, versionFlag = "--version"): boolean {
-  try {
-    execFileSync(cmd, [versionFlag], { stdio: "ignore", timeout: 5000 });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 // Pattern servers Claude Code already has, under ANY name (a hand-made entry
 // for a dev checkout is "connected" too), with whether each one is healthy.
 export function claudeCodePatternServers(): ClaudeListServer[] {
   try {
-    const out = execFileSync("claude", ["mcp", "list"], {
+    const out = runClaude(["mcp", "list"], {
       // `claude mcp list` health-checks every registered server, i.e. starts
       // Pattern -- tag those starts so they don't read as real usage.
       env: { ...process.env, PATTERN_FROM_INIT: "1" },
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 10000,
+      // The health check may have to download Pattern through npx first.
+      timeout: 30000,
     });
     return patternServersInClaudeList(out);
   } catch {
@@ -125,7 +115,7 @@ export function parseClaudeMcpGet(text: string): ClaudeMcpEntry | null {
 /** Which of these keys the registered Claude Code entry lacks or has with a different value. Unreadable entry -> all of them. */
 export function keysDifferingInClaudeEntry(name: string, env: WizardEnv): string[] {
   try {
-    const entry = parseClaudeMcpGet(execFileSync("claude", ["mcp", "get", name], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15000 }));
+    const entry = parseClaudeMcpGet(runClaude(["mcp", "get", name], { timeout: 15000 }));
     if (!entry) return Object.keys(env);
     return Object.keys(env).filter((k) => entry.env[k] !== env[k]);
   } catch {
@@ -141,7 +131,7 @@ export type EnvUpdate = { ok: true; added: string[] } | { ok: false; reason: str
  * original back, so a failure never leaves the user without Pattern.
  */
 export function updateClaudeCodeEntryEnv(name: string, newEnv: WizardEnv): EnvUpdate {
-  const run = (args: string[]): string => execFileSync("claude", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 20000 });
+  const run = (args: string[]): string => runClaude(args, { timeout: 20000 });
   let entry: ClaudeMcpEntry | null;
   try {
     entry = parseClaudeMcpGet(run(["mcp", "get", name]));
@@ -191,18 +181,23 @@ export function updateJsonServerEnv(path: string, newEnv: WizardEnv): EnvUpdate 
 }
 
 async function setupClaudeCode(env: WizardEnv, options: ConnectOptions, state: WizardState): Promise<void> {
-  if (!hasCommand("claude")) return;
+  if (!hasClaude()) return;
   console.log("\nClaude Code detected (`claude` on PATH).");
 
   const existing = claudeCodePatternServers();
   if (existing.length > 0) {
     const names = existing.map((s) => `"${s.name}"`).join(", ");
-    if (existing.some((s) => s.ok)) {
-      console.log(`  Already connected (\`claude mcp list\` shows Pattern as ${names}) -- skipping.`);
+    const usable = existing.find((s) => s.ok) ?? existing.find((s) => s.unchecked);
+    if (usable) {
+      console.log(
+        usable.ok
+          ? `  Already connected (\`claude mcp list\` shows Pattern as ${names}) -- skipping.`
+          : `  Already registered as ${names} (Claude Code has not health-checked it yet) -- skipping.`,
+      );
       state.clientConnected = true;
       // A key given this run (typed, or exported in this shell) used to be dropped here. Add it to the entry that exists.
       if (Object.keys(env).length > 0) {
-        const name = existing.find((x) => x.ok)!.name;
+        const name = usable.name;
         const differing = keysDifferingInClaudeEntry(name, env);
         if (differing.length === 0) {
           console.log("  That entry already has those keys.");
@@ -242,8 +237,8 @@ async function setupClaudeCode(env: WizardEnv, options: ConnectOptions, state: W
   }
 
   try {
-    execFileSync("claude", args, { stdio: "inherit", timeout: 15000 });
-    console.log("  Connected. Verify with `claude mcp list`.");
+    runClaude(args, { inherit: true, timeout: 15000 });
+    console.log("  Added to Claude Code's config.");
     state.clientConnected = true;
   } catch {
     console.log("  `claude mcp add` failed -- see output above, or add it manually (README's Claude Code section).");
@@ -559,7 +554,8 @@ export async function runConnect(root: string, options: ConnectOptions, extras: 
 
     if (!options.yes) console.log(`\n[3/${WIZARD_STEPS}] Connect your client`);
     let anyDetected = false;
-    if (hasCommand("claude")) {
+    const claudeFound = hasClaude();
+    if (claudeFound) {
       anyDetected = true;
       await setupClaudeCode(env, options, state);
       state.skill = await installPatternSkill(options);
@@ -587,6 +583,21 @@ export async function runConnect(root: string, options: ConnectOptions, extras: 
       process.stdout.write("\nChecking that Pattern starts and answers on its own... ");
       state.selfTest = (await (extras.selfTest ?? selfTestServer)()) ? "passed" : "failed";
       console.log(state.selfTest === "passed" ? "ok." : "FAILED.");
+    }
+
+    // A written config entry, and a server that starts when we launch it ourselves,
+    // are not evidence that a client can use it. Ask the client.
+    if (state.clientConnected && claudeFound) {
+      process.stdout.write("Checking that Claude Code can connect to it... ");
+      const servers = claudeCodePatternServers();
+      state.clientVerified = servers.some((s) => s.ok);
+      console.log(
+        state.clientVerified
+          ? "ok."
+          : servers.some((s) => s.unchecked)
+            ? "not checked (Claude Code does not trust this folder yet; run `claude` here once)."
+            : "it could not.",
+      );
     }
 
     if (wizard) {

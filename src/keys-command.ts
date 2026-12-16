@@ -11,7 +11,7 @@ import { existsSync } from "node:fs";
 import { claudeCodePatternServers, claudeDesktopConfigPath, updateClaudeCodeEntryEnv, updateJsonServerEnv } from "./client-connect.js";
 import { askLine, closeRl } from "./prompt.js";
 import { askKey, checkAnthropicKey, checkFigmaToken, pickEnvKeys, type WizardEnv } from "./setup-wizard.js";
-import { execFileSync } from "node:child_process";
+import { hasClaude } from "./claude-cli.js";
 
 interface Target {
   label: string;
@@ -21,14 +21,7 @@ interface Target {
 function findTargets(root: string): Target[] {
   const targets: Target[] = [];
 
-  let hasClaude = false;
-  try {
-    execFileSync("claude", ["--version"], { stdio: "ignore", timeout: 5000 });
-    hasClaude = true;
-  } catch {
-    // no Claude Code CLI
-  }
-  if (hasClaude) {
+  if (hasClaude()) {
     const found = claudeCodePatternServers(); // runs `claude mcp list` (a health check), so only once
     const entry = found.find((s) => s.ok) ?? found[0];
     if (entry) targets.push({ label: `Claude Code ("${entry.name}")`, apply: (env) => updateClaudeCodeEntryEnv(entry.name, env) });

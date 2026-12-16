@@ -49,7 +49,9 @@ and writes `ANTHROPIC_API_KEY` / `FIGMA_ACCESS_TOKEN` into the client config
 if they are exported in your shell (the key is never printed). Add
 `--design-system <components folder>` or `--figma <file link>` to register
 your design system in the same command. It ends with `Status: SETUP COMPLETE`
-or `Status: SETUP INCOMPLETE -- missing: ...`, and exits non-zero (2) only if
+(Claude Code connected to Pattern in a health check), `Status: SETUP NOT
+VERIFIED` (config written, no client seen connecting yet) or `Status: SETUP
+INCOMPLETE -- missing: ...`, plus a prompt to paste into your agent. It exits non-zero (2) only if
 no client was connected, so a caller can tell "connected but not finished"
 from "nothing happened".
 

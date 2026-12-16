@@ -40,13 +40,14 @@ const load = () => { try { return JSON.parse(fs.readFileSync(state, "utf8")); } 
 const save = (s) => fs.writeFileSync(state, JSON.stringify(s));
 const a = process.argv.slice(2);
 fs.appendFileSync(log, a.join(" ") + "\\n");
+const status = process.env.STUB_STATUS;
 const glyph = process.env.STUB_GLYPH || "\\u221a";
 const scopeText = { user: "User config (available in all your projects)", local: "Local config (private to you in this project)", project: "Project config (shared via .mcp.json)" };
 if (a[0] === "--version") { console.log("2.1.304 (Claude Code)"); process.exit(0); }
 const st = load();
 if (a[0] === "mcp" && a[1] === "list") {
   console.log("Checking MCP server health\\u2026\\n");
-  for (const [n, s] of Object.entries(st.servers)) console.log(n + ": " + s.command + " " + s.args.join(" ") + " - " + glyph + " Connected");
+  for (const [n, s] of Object.entries(st.servers)) console.log(n + ": " + s.command + " " + s.args.join(" ") + " - " + (status || glyph + " Connected"));
   process.exit(0);
 }
 if (a[0] === "mcp" && a[1] === "get") {
@@ -307,6 +308,30 @@ console.log("13. a wrong project_id points at the id this repo is registered und
   const wrong = await call("recommend_component", { component_need: "a data table", domain: "saas", framework: "react", project_id: "some-other-name" });
   check("error says SETUP NEEDED and names the right project_id", wrong.includes("SETUP NEEDED") && wrong.includes(`registered under project_id \\"${here}\\"`), wrong);
   await c.close();
+}
+
+console.log("14. a written config is not a connection");
+{
+  const args = ["init", "--yes", "--design-system", "src/components"];
+  check("'- Not checked' is recognised as registered, not ok", JSON.stringify(patternServersInClaudeList("pattern: npx pattern-mcp - - Not checked (folder not trusted; run `claude` here)\n")) === JSON.stringify([{ name: "pattern", ok: false, unchecked: true }]));
+  const failing = run(world("verify-fail"), args, { ANTHROPIC_API_KEY: KEY, STUB_STATUS: "\u00d7 Failed to connect" });
+  check("health check fails -> NOT VERIFIED, never COMPLETE", /SETUP NOT VERIFIED/.test(failing.out) && !/SETUP COMPLETE/.test(failing.out), failing.out);
+  const d = world("verify-untrusted", { state: { servers: { pattern: { scope: "user", command: "npx", args: ["pattern-mcp"], env: {} } } } });
+  const untrusted = run(d, args, { STUB_STATUS: "- Not checked (folder not trusted; run `claude` here)", TYPESAFE_API_KEY: "tk" });
+  check("untrusted folder -> NOT VERIFIED and says why", /SETUP NOT VERIFIED/.test(untrusted.out) && /does not trust this folder/.test(untrusted.out), untrusted.out);
+  check("untrusted folder -> no second server is added", !/mcp add/.test(log(d)), log(d));
+  const cursorOnly = run(world("verify-cursor", { claude: false, cursor: { mcpServers: {} } }), args, { ANTHROPIC_API_KEY: KEY });
+  check("Cursor-only (nothing to health-check) -> NOT VERIFIED", /SETUP NOT VERIFIED/.test(cursorOnly.out) && !/SETUP COMPLETE/.test(cursorOnly.out), cursorOnly.out);
+}
+
+console.log("15. setup ends with a prompt to paste");
+{
+  const withDs = run(world("prompt-ds"), ["init", "--yes", "--design-system", "src/components"], { ANTHROPIC_API_KEY: KEY });
+  check("with a design system: the reuse-or-build prompt", /paste this to your agent:\n  "Use Pattern to check whether I should build a confirm dialog/.test(withDs.out), withDs.out);
+  const without = run(world("prompt-nods"), ["init", "--yes"], { ANTHROPIC_API_KEY: KEY });
+  check("without one: the prompt registers first", /"Use Pattern to register the components in this project, then/.test(without.out), without.out);
+  const none = run(world("prompt-none", { claude: false }), ["init", "--yes"]);
+  check("nothing configured: no prompt to paste", !/paste this to your agent/.test(none.out), none.out);
 }
 
 console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) FAILED.`);
