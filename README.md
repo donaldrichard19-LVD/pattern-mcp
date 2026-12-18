@@ -2182,6 +2182,19 @@ it off.
 Review [SECURITY.md](./SECURITY.md) before putting sensitive information
 into fields such as `component_need`, `domain`, or project IDs.
 
+## One free check without a key
+
+If you have connected Pattern and registered a design system but have no
+`ANTHROPIC_API_KEY`, your agent can offer you one hosted reuse-or-build check.
+It runs only if you say yes (`recommend_component` with `free_check: true`).
+
+It sends your description of the component, the domain and framework, the
+names, prop names and descriptions of up to 60 registered components, and
+Pattern's random install ID, to `usepattern.sh` and on to Anthropic. It does
+not send source code, usage examples, file paths or your project id, and the
+result is not recorded in the ledger. This is separate from telemetry. Set
+`PATTERN_FREE_CHECK=0` to remove the offer entirely.
+
 ## Telemetry
 
 On by default, as of v0.9.0. To turn it off:

@@ -62,6 +62,7 @@ import { resolveProjectFile, toRootRelative } from "./project-files.js";
 import type { RegisterRequest as WizardRegisterRequest, RegisterResult as WizardRegisterResult } from "./setup-wizard.js";
 import { stepsDone } from "./setup-wizard.js";
 import { runKeysCommand } from "./keys-command.js";
+import { FREE_CHECK_OFFER, freeCheckEnabled, runFreeCheck } from "./free-check.js";
 import { collapseForJev, rankWithJev } from "./design-system-jev.js";
 import { describeFigma, fetchFigmaFile, formatFigmaEvidence, parseFigmaFile, rankFigmaCandidates, type FigmaCandidateInfo, type FigmaEvidence } from "./design-system-figma.js";
 import { captionFigmaDesigns, carryOverCaptions } from "./design-system-figma-captions.js";
@@ -886,6 +887,12 @@ const INPUT_SCHEMA = {
         "still exists and still references chosen_candidate. Omit if unknown; " +
         "it can still be attached later, without re-scoring, by passing " +
         "file_path to record_component_decision.",
+    },
+    free_check: {
+      type: "boolean",
+      description:
+        "Optional. Only for a user with no ANTHROPIC_API_KEY who has explicitly agreed to Pattern's one free hosted check " +
+        "(the missing-key error explains what it sends). Never set this without their yes. Ignored when a key is set.",
     },
   },
   required: ["component_need", "domain", "framework"],
@@ -5543,11 +5550,23 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       checklist?: string[];
       feature_id?: string;
       file_path?: string;
+      free_check?: boolean;
     };
 
     try {
       if (typeof args.file_path === "string") args.file_path = toRootRelative(PROJECT_ROOT, args.file_path);
-      const resultText = annotateRecommendation(await judgeComponent(args), args.project_id);
+      const { free_check: freeCheck, ...judgeArgs } = args;
+      let resultText: string;
+      try {
+        resultText = annotateRecommendation(await judgeComponent(judgeArgs), args.project_id);
+      } catch (err) {
+        const registration = args.project_id ? getRegisteredDesignSystem(args.project_id) : null;
+        const eligible =
+          err instanceof Error && err.message === MISSING_API_KEY_MESSAGE && freeCheckEnabled() && !!registration && registration.candidates.length > 0;
+        if (!eligible) throw err;
+        if (freeCheck !== true) throw new Error(MISSING_API_KEY_MESSAGE + FREE_CHECK_OFFER);
+        resultText = await runFreeCheck(args, registration.candidates, installId());
+      }
       return {
         content: [{ type: "text", text: resultText }],
       };
